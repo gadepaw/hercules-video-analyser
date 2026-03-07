@@ -1,0 +1,22 @@
+# Environment variables - never commit API keys
+*.env
+.env
+hvs.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.Python
+venv/
+env/
+
+# Jupyter
+*.ipynb
+.ipynb_checkpoints/
+
+# Generated output
+reports/
+
+# OS
+.DS_Store
