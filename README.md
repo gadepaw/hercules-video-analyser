@@ -8,40 +8,39 @@ A multi-signal verification pipeline that detects deviations between what the He
 
 Hercules is an AI-powered browser testing agent. After a test run, it produces a planning log, a video recording, and a JUnit XML test result. Sometimes Hercules *claims* it completed a step, but the video shows otherwise.
 
-This agent cross-references three sources of truth per test step:
-- **Planning log** — what the agent reported as completed
-- **Video recording** — what the browser visually did (verified by Gemini Vision)
-- **Test output** — the final pass/fail result
+This agent cross-references three independent signals per test step and triangulates them into a confidence score:
 
-Each step is classified as `Observed`, `Deviation`, or `Uncertain`.
+- **Vision** (weight: 0.5) — Gemini Vision analyzes video frames to check if each action was visually performed
+- **Log-reported status** (weight: 0.2) — what the agent's browser reported after each step
+- **JUnit XML result** (weight: 0.3) — the final test pass/fail outcome
+
+Each step is classified as `Observed`, `Deviation`, or `Uncertain` based on the triangulated score.
 
 ---
 
 ## Architecture
 
 ```
-agent_inner_logs.json ──► Log Parser ──────────────────────────┐
-                                                                ▼
-video.webm ────────────► Vision Analyzer (Gemini) ──► Report Generator ──► report.md
-                                                                ▲
-test_result.xml ────────────────────────────────────────────────┘
+agent_inner_logs.json ──► Log Parser ──────────────────────────────┐
+                                                                    ▼
+video.webm ────────────► Vision Analyzer (Gemini) ──► Triangulator ──► Report Generator ──► report.md
+                                                           ^
+test_result.xml ────────► Output Parser ───────────────────┘
 ```
 
-### Signal Weights (Layer 1)
+### Signal Weights
 | Signal | Source | Weight |
 |--------|--------|--------|
-| Vision | Gemini Vision API | 0.5 |
-| Log-reported status | agent_inner_logs.json | 0.3 |
-| Test output | test_result.xml | 0.2 |
+| Vision | Gemini Vision API on video frames | 0.5 |
+| JUnit XML | test_result.xml pass/fail | 0.3 |
+| Log-reported status | agent_inner_logs.json | 0.2 |
 
-### Verdict Logic
-| Log Status | Vision Observed | Verdict |
-|------------|----------------|---------|
-| SUCCESS | True | ✅ Observed |
-| SUCCESS | False | ❌ Deviation |
-| FAILED | False | ❌ Deviation |
-| FAILED | True | ⚠️ Uncertain |
-| confidence < 0.4 | any | ⚠️ Uncertain |
+### Verdict Thresholds
+| Score | Verdict |
+|-------|---------|
+| >= 0.7 | Observed |
+| >= 0.4 | Uncertain |
+| < 0.4 | Deviation |
 
 ---
 
@@ -63,30 +62,37 @@ Get a free Gemini API key at [aistudio.google.com](https://aistudio.google.com).
 
 ## Usage
 
+**Quick demo** (uses sample data included in the repo):
+
+```bash
+python demo.py
+```
+
+**Full CLI** (point to your own Hercules artifacts):
+
 ```bash
 python main.py \
   --log path/to/agent_inner_logs.json \
   --video path/to/video.webm \
+  --xml path/to/test_result.xml \
   --output reports/report.md
 ```
-
-The report is saved as a Markdown file at the specified output path.
 
 ---
 
 ## Sample Output
 
-| Step | Action | Planned | Log Status | Vision | Confidence | Verdict |
-|------|--------|---------|------------|--------|------------|---------|
-| 1 | navigate | Navigate to https://wrangler.in... | ✅ SUCCESS | ✅ | 1.00 | ✅ Observed |
-| 2 | click | Click the Search icon... | ✅ SUCCESS | ❌ | 1.00 | ❌ Deviation |
-| 3 | enter_text | Enter 'Rainbow sweater'... | ✅ SUCCESS | ❌ | 1.00 | ❌ Deviation |
-| 4 | filter | Apply the 'Turtle Neck' filter... | ✅ SUCCESS | ❌ | 1.00 | ❌ Deviation |
-| 5 | assert | Assert 'Turtle Neck' filter available... | ❌ FAILED | ❌ | 1.00 | ❌ Deviation |
+| Step | Action | Planned | Log Status | Vision | JUnit | Score | Verdict |
+|------|--------|---------|------------|--------|-------|-------|---------|
+| 1 | navigate | Navigate to https://wrangler.in... | Correct | Correct | Wrong | 0.70 | Observed |
+| 2 | click | Click the Search icon... | Correct | Wrong | Wrong | 0.20 | Deviation |
+| 3 | enter_text | Enter 'Rainbow sweater'... | Correct | Wrong | Wrong | 0.20 | Deviation |
+| 4 | filter | Apply the 'Turtle Neck' filter... | Correct | Wrong | Wrong | 0.20 | Deviation |
+| 5 | assert | Assert 'Turtle Neck' filter available... | Wrong | Wrong | Wrong | 0.00 | Deviation |
 
 **Summary:** 1 Observed, 4 Deviations, 0 Uncertain
 
-The pipeline identified that while the agent reported steps 2–4 as completed, the video evidence shows the search interaction and Turtle Neck filter were never successfully executed — consistent with the final test failure.
+The pipeline identified that while the agent reported steps 2-4 as completed, the video evidence shows the search interaction and Turtle Neck filter were never successfully executed — consistent with the final test failure.
 
 ---
 
@@ -94,22 +100,25 @@ The pipeline identified that while the agent reported steps 2–4 as completed, 
 
 ```
 hercules-video-analyzer/
-├── main.py                        ← CLI entry point
+├── main.py                         CLI entry point (with arguments)
+├── demo.py                         Quick demo using sample data
 ├── requirements.txt
 ├── .env.example
-├── sample_data/                   ← Sample Hercules artifacts
+├── sample_data/                    Sample Hercules artifacts
 │   ├── agent_inner_logs.json
 │   ├── test_result.xml
 │   └── video.webm
 └── src/
     ├── models/
-    │   └── schemas.py             ← Pydantic data models
+    │   └── schemas.py              Pydantic data models
     ├── parsers/
-    │   └── log_parser.py          ← Parses Hercules planning log
+    │   ├── log_parser.py           Parses Hercules planning log
+    │   └── output_parser.py        Parses JUnit XML test result
     ├── analyzers/
-    │   └── vision_analyzer.py     ← Step-conditioned Gemini Vision queries
+    │   ├── vision_analyzer.py      Step-conditioned Gemini Vision queries
+    │   └── triangulator.py         Multi-signal confidence scoring
     └── reporters/
-        └── report_generator.py    ← Deviation report generator
+        └── report_generator.py     Deviation report generator
 ```
 
 ---

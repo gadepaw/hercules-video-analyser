@@ -32,30 +32,31 @@ def classify_step(log_status: str, vision_observed: bool, vision_confidence: flo
 def generate_markdown(rows: list) -> str:
     lines = []
     lines.append("# Hercules Video Analysis — Deviation Report\n")
-    lines.append("| Step | Action | Planned | Log Status | Vision | Confidence | Verdict | Evidence |")
-    lines.append("|------|--------|---------|------------|--------|------------|---------|----------|")
+    lines.append("| Step | Action | Planned | Log Status | Vision | JUnit | Score | Verdict | Evidence |")
+    lines.append("|------|--------|---------|------------|--------|-------|-------|---------|----------|")
 
     for row in rows:
-        verdict = classify_step(row["log_status"], row["vision_observed"], row["vision_confidence"])
-        verdict_icon = {"OBSERVED": "✅ Observed", "DEVIATION": "❌ Deviation", "UNCERTAIN": "⚠️ Uncertain"}[verdict]
-        log_icon = "✅" if row["log_status"] == "COMPLETED_SUCCESSFULLY" else "❌"
-        vision_icon = "✅" if row["vision_observed"] else "❌"
+        verdict_icon = {"OBSERVED": " Observed", "DEVIATION": " Deviation", "UNCERTAIN": " Uncertain"}.get(row["verdict"], row["verdict"])
+        log_icon = "Correct" if row["log_status"] == "COMPLETED_SUCCESSFULLY" else "Wrong"
+        vision_icon = "Correct" if row["vision_observed"] else "Wrong"
+        junit_icon = "Correct" if row["junit_score"] == 1.0 else "Wrong"
         evidence = row["evidence"].replace("|", "-")
 
         lines.append(
             f"| {row['step_id']} "
             f"| {row['action_type']} "
-            f"| {row['planned'][:60]}... "
-            f"| {log_icon} {row['log_status']} "
+            f"| {row['planned'][:55]}... "
+            f"| {log_icon} "
             f"| {vision_icon} "
-            f"| {row['vision_confidence']:.2f} "
+            f"| {junit_icon} "
+            f"| {row['final_score']:.2f} "
             f"| {verdict_icon} "
             f"| {evidence} |"
         )
 
     total = len(rows)
-    observed = sum(1 for r in rows if classify_step(r["log_status"], r["vision_observed"], r["vision_confidence"]) == "OBSERVED")
-    deviations = sum(1 for r in rows if classify_step(r["log_status"], r["vision_observed"], r["vision_confidence"]) == "DEVIATION")
+    observed = sum(1 for r in rows if r["verdict"] == "OBSERVED")
+    deviations = sum(1 for r in rows if r["verdict"] == "DEVIATION")
     uncertain = total - observed - deviations
 
     lines.append(f"\n## Summary")
@@ -65,6 +66,7 @@ def generate_markdown(rows: list) -> str:
     lines.append(f"- Uncertain: {uncertain}")
 
     return "\n".join(lines)
+
 
 
 def save_report(report_text: str, output_path: str) -> None:
